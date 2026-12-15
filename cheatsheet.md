@@ -139,7 +139,7 @@ Sublayers: `o` Open · `w` Window · `x` System · `s` Symbol · `d` Digit · `v
 | `f` | Window: maximize |
 | `u` | ›⌃›⇧⇥ |
 | `i` | ›⌃⇥ |
-| `n` | ›⌘` |
+| `n` | ›⌘\` |
 | `b` | ›⌘[ |
 | `m` | ›⌘] |
 | `,` | ›⌘- |
@@ -256,7 +256,7 @@ Sublayers: `o` Open · `w` Window · `x` System · `s` Symbol · `d` Digit · `v
 | `i` | * |
 | `o` | ( |
 | `p` | ) |
-| `a` | ` |
+| `a` | \` |
 | `s` | _ |
 | `d` | ~ |
 | `f` | { |
@@ -380,10 +380,10 @@ Hold both trigger keys (≤ 250 ms apart), then tap a binding key.
 | `k` | f20 k (in com.microsoft.VSCode) |
 | `l` | f20 l (in com.microsoft.VSCode) |
 | `k` | Type afun (in com.jetbrains.WebStorm) |
-| `k` | ( ) ␣ = > ␣ |
-| `l` | c o n s o l e . l o g ( ) ← |
-| `o` | c o n s o l e . a s s e r t ( ) ← |
-| `/` | c n ( ) ← |
+| `k` | Type ()␣=>␣ |
+| `l` | Type console.log()← |
+| `o` | Type console.assert()← |
+| `/` | Type cn()← |
 | `'` | ⌫ " |
 | `[` | Type [␣]␣ |
 | `]` | Type -␣[␣]␣ |
@@ -469,7 +469,7 @@ Hold both trigger keys (≤ 250 ms apart), then tap a binding key.
 | Tap `‹⌘` | Close all docks (⌘⇧⎋) |
 | Tap `‹⌥` | Rerun task (⌥t) |
 | Tap `‹⌃` | Spawn task (⌥⇧t) |
-| Tap `›⌘` | Terminal (⌃`) |
+| Tap `›⌘` | Terminal (⌃\`) |
 | Tap `›⌥` | Command palette (⌘⇧a) |
 | Tap `›⌃` | File finder (⌘p) |
 | `⌘ + ⎋` | ⌘⇧⎋ |
@@ -486,7 +486,7 @@ Hold both trigger keys (≤ 250 ms apart), then tap a binding key.
 | `⌃ + l` | ⌃⇧- |
 | Tap `‹⌘` | Toggle sidebar (⌘⎋) |
 | Tap `‹⌥` | Run (⌥⇧r) |
-| Tap `›⌘` | Terminal (⌃`) |
+| Tap `›⌘` | Terminal (⌃\`) |
 | Tap `›⌥` | Command palette (⌘⇧p) |
 | Tap `›⌃` | Quick open file (⌘p) |
 
@@ -555,8 +555,8 @@ Hold both trigger keys (≤ 250 ms apart), then tap a binding key.
 | Input | Action |
 | :--- | :--- |
 | `⇧ + ⇪` | ⇪ |
-| `›⇧ + ›⌥` | Meh‹⌘ |
-| `›⇧ + ›⌘` | ⌃⇧‹⌥ |
+| `›⇧ + ›⌥` | Hyper |
+| `›⇧ + ›⌘` | Meh |
 
 ### Moonlander
 

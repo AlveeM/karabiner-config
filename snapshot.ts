@@ -7,13 +7,15 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 
+import type { Rule } from 'karabiner.ts'
+
 import { dryRunComplexModifications } from './dry-run.ts'
 
 const file = 'snapshot.json'
 
 function serialize(): string {
   let { parameters, rules } = dryRunComplexModifications()
-  let lines = rules.map((r) => {
+  let lines = rules.map((r: Rule) => {
     let manipulators = r.manipulators.map(
       (m: unknown) => `      ${JSON.stringify(m)}`,
     )
