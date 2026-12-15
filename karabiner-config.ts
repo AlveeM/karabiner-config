@@ -48,8 +48,9 @@ const apps = {
   f: 'Finder',
   g: 'Gram',
   m: 'Spotify', // Music
+  n: 'Obsidian',
   s: 'Slack',
-  t: 'Ghostty', // Terminal
+  t: 'Rex Beta', // Terminal
   v: 'zoom.us',
   w: 'Zen Browser',
   ';': 'System Settings',
