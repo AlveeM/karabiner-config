@@ -53,7 +53,7 @@ Pressing `l` and `;` simultaneously enters **leader mode**. A notification shows
 
 ```
  l + ;  ──▶  Leader mode      notification: a_App e_Emoji g_Gitmoji l_Link r_Raycast s_SystemSetting
-   └─ a  ──▶  App namespace   notification: c_GoogleChrome e_Zed f_Finder …
+   └─ a  ──▶  App namespace   notification: c_Google Chrome e_Zed f_Finder …
         └─ c  ──▶  launch Google Chrome (and exit leader mode)
 ```
 
@@ -93,9 +93,9 @@ The Link namespace is data-driven via `links.json` — add an entry like `"y": "
 A second namespaced command system, but driven by *holding* keys rather than chording them. Hold ⇪ (Caps Lock) to enter Hyper; the notification shows the available sublayers. While ⇪ is still held, hold a sublayer key (e.g. `o`) and tap a letter to fire the action — you can fire several actions before releasing. Tap ⇪ alone (no hold) → ⎋. ⎋ or ⇪ pressed inside a layer state aborts it.
 
 ```
- hold ⇪          ──▶  Hyper            notification: o_Open w_Window s_Symbol d_Digit x_System v_Move c_Music r_Raycast ␣_Symbol2
-   └─ + o        ──▶  Open sublayer    notification: Open: 1 g c v d s e n t z m f i p a
-        └─ tap g ──▶  launch Google Chrome (⇪ and o stay held — fire more actions)
+ hold ⇪          ──▶  Hyper            notification: o_Open w_Window x_System s_Symbol d_Digit v_Move c_Music r_Raycast ␣_Symbol2
+   └─ + o        ──▶  Open sublayer    notification: Open: c e f g m n s t v w ;
+        └─ tap c ──▶  launch Google Chrome (⇪ and o stay held — fire more actions)
 ```
 
 ```mermaid

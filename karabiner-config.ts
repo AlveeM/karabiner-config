@@ -1,11 +1,14 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import {
+  complexModifications,
   duoLayer,
   ifApp,
   ifDevice,
+  type KeypadKeyCode,
   layer,
   map,
   mapSimultaneous,
@@ -23,7 +26,12 @@ import {
   writeToProfile,
 } from 'karabiner.ts'
 
-import { createHyperLayer, createLeaderLayer } from './layer-engines.ts'
+import {
+  createHyperLayer,
+  createLeaderLayer,
+  type HyperConfig,
+  type LeaderConfig,
+} from './layer-engines.ts'
 import disabledAppsJson from './disabled-apps.json' with { type: 'json' }
 import links from './links.json' with { type: 'json' }
 
@@ -123,15 +131,19 @@ const digitKeys = [
   ...['u', 'i', 'o'], // 7 8 9
 ] as const
 
+const keypadDigit = (i: number) => `keypad_${i}` as KeypadKeyCode
+
+const toDelete = { "'": toKey('⌫'), '\\': toKey('⌦') }
+
 // + - * . and delete keys
 const toDigitExtras = {
-  p: toKey('=', '⇧'), // +
+  p: toSymbol['+'],
   ';': toKey('-'), // -
-  ']': toKey(8, '⇧'), // *
+  ']': toSymbol['*'],
   '[': toKey('keypad_period'),
 
-  '\\': toKey('⌦'),
-  "'": toKey('⌫'),
+  '\\': toDelete['\\'],
+  "'": toDelete["'"],
   h: toKey('⌫', '⌥'),
   y: toKey('⌫', '⌘'),
 }
@@ -148,10 +160,26 @@ const vimKeys = {
   a: toKey('‹⌥'),
 }
 
-const toDelete = { "'": toKey('⌫'), '\\': toKey('⌦') }
+export const duoModifierBindings = {
+  '⌘': ['fd', 'jk'], // ⌘ first as used the most
+  '⌃': ['fs', 'jl'], // ⌃ second as Vim uses it
+  '⌥': ['fa', 'j;'], // ⌥ last as used the least
+
+  '⇧': ['ds', 'kl'],
+
+  '⌘⇧': ['gd', 'hk'],
+  '⌃⇧': ['gs', 'hl'],
+  '⌥⇧': ['ga', 'h;'],
+
+  '⌘⌥': ['vc', 'm,'],
+  '⌘⌃': ['vx', 'm.'],
+  '⌥⌃': ['cx', ',.'],
+
+  '⌘⌥⌃': ['vz', 'm/'],
+} satisfies Parameters<typeof duoModifiers>[0]
 
 // Per-app rules, keyed by the names accepted in disabled-apps.json.
-const appRules = {
+export const appRules = {
   chrome: app_chrome,
   safari: app_safari,
   jetbrains: app_jetBrainsIDE,
@@ -161,12 +189,25 @@ const appRules = {
   zoom: app_zoom,
 }
 
+export const profileParameters = {
+  'basic.simultaneous_threshold_milliseconds': 50,
+  'duo_layer.threshold_milliseconds': 50,
+  'duo_layer.notification': true,
+}
+
 /**
  * App rules minus those listed in disabled-apps.json. Dry runs (snapshot,
- * cheatsheet) set KARABINER_ALL_APPS to include every app.
+ * cheatsheet) pass `allApps: true` (or set KARABINER_ALL_APPS) to include every app.
  */
-function enabledAppRules() {
-  let disabledApps: string[] = disabledAppsJson
+export function enabledAppRules({
+  allApps = !!process.env.KARABINER_ALL_APPS,
+  disabledApps = disabledAppsJson as string[],
+  quiet = false,
+}: {
+  allApps?: boolean
+  disabledApps?: string[]
+  quiet?: boolean
+} = {}) {
   let names = Object.keys(appRules)
   let unknown = disabledApps.filter((n) => !names.includes(n))
   if (unknown.length) {
@@ -174,8 +215,8 @@ function enabledAppRules() {
       `Unknown app(s) in disabled-apps.json: ${unknown.join(', ')}. Valid: ${names.join(', ')}`,
     )
   }
-  let disabled = process.env.KARABINER_ALL_APPS ? [] : disabledApps
-  if (disabled.length)
+  let disabled = allApps ? [] : disabledApps
+  if (disabled.length && !quiet)
     console.error(`Skipping app rules: ${disabled.join(', ')}`)
   return Object.entries(appRules)
     .filter(([name]) => !disabled.includes(name))
@@ -188,7 +229,7 @@ function enabledAppRules() {
  * enabled from the UI. Rules enabled there are copies: the next build replaces
  * the profile's rules, so they need re-adding (or removing from disabled-apps.json).
  */
-function exportAppRulesToDrawer() {
+export function exportAppRulesToDrawer() {
   let dir = join(homedir(), '.config/karabiner/assets/complex_modifications')
   let file = join(dir, 'karabiner-config-apps.json')
   let rules = Object.values(appRules).map((build) => build().build())
@@ -200,242 +241,243 @@ function exportAppRulesToDrawer() {
   console.error(`Exported ${rules.length} app rules to ${file}`)
 }
 
+/**
+ * Ordered list of rules emitted into the profile.
+ *
+ * Ordering invariants (checked by tests):
+ * - `layer_vim()` precedes `enabledAppRules()` so its side-specific modifiers
+ *   (`›⇧`, `‹⌘`, `‹⌃`, `‹⌥`) can feed into per-app rules / `tapModifiers`.
+ * - `enabledAppRules()` precedes `windowManagement()` so per-app overrides
+ *   (e.g. Slack's `Meh + 1`) win over global `windowManagement()` bindings.
+ * - `keyboard_nonMoonlander()` relies on `Layer - hyper` (`⇪`) having no
+ *   `optional: ['any']` modifiers, so `⇧ + ⇪` misses Hyper and falls through.
+ * - `app_homerow` (`f+j`, `f+k`) and `rule_leaderKey` (`l+;`) must remain
+ *   disjoint from `duoModifierBindings` and `duoLayer` triggers (`f+;`, `s+;`, `d+;`).
+ */
+export function buildRules(options?: Parameters<typeof enabledAppRules>[0]) {
+  return [
+    rule_duoModifiers(),
+    rule_leaderKey(),
+    ...rule_hyperLayer(),
+
+    layer_vim(),
+    layer_symbol(),
+    layer_digitAndDelete(),
+    layer_snippet(),
+    layer_system(),
+
+    ...enabledAppRules(options),
+
+    windowManagement(),
+    app_homerow(),
+
+    keyboard_nonMoonlander(),
+    keyboard_moonlander(),
+  ]
+}
+
+export function buildComplexModifications(
+  options?: Parameters<typeof enabledAppRules>[0],
+) {
+  return complexModifications(buildRules(options), profileParameters)
+}
+
 function main(target: string) {
-  writeToProfile(
-    target,
-    [
-      rule_duoModifiers(),
-      rule_leaderKey(),
-      ...rule_hyperLayer(),
-
-      layer_vim(),
-      layer_symbol(),
-      layer_digitAndDelete(),
-      layer_snippet(),
-      layer_system(),
-
-      ...enabledAppRules(),
-
-      windowManagement(),
-      app_homerow(),
-
-      keyboard_nonMoonlander(),
-      keyboard_moonlander(),
-    ],
-    {
-      'basic.simultaneous_threshold_milliseconds': 50,
-      'duo_layer.threshold_milliseconds': 50,
-      'duo_layer.notification': true,
-    },
-  )
+  writeToProfile(target, buildRules(), profileParameters)
 }
 
 function rule_duoModifiers() {
-  return rule('duo-modifiers').manipulators(
-    duoModifiers({
-      '⌘': ['fd', 'jk'], // ⌘ first as used the most
-      '⌃': ['fs', 'jl'], // ⌃ second as Vim uses it
-      '⌥': ['fa', 'j;'], // ⌥ last as used the least
+  return rule('duo-modifiers').manipulators(duoModifiers(duoModifierBindings))
+}
 
-      '⇧': ['ds', 'kl'],
-
-      '⌘⇧': ['gd', 'hk'],
-      '⌃⇧': ['gs', 'hl'],
-      '⌥⇧': ['ga', 'h;'],
-
-      '⌘⌥': ['vc', 'm,'],
-      '⌘⌃': ['vx', 'm.'],
-      '⌥⌃': ['cx', ',.'],
-
-      '⌘⌥⌃': ['vz', 'm/'],
-    }),
-  )
+export const leaderConfig: LeaderConfig = {
+  a: {
+    name: 'App',
+    mapping: apps,
+    action: toApp,
+  },
+  e: {
+    name: 'Emoji',
+    mapping: {
+      c: '📅', // Calendar
+      h: '💯', // Hundred
+      j: '😂', // Joy
+      p: '👍', // Plus_one +1
+      s: '😅', // Sweat_smile
+      t: '🧵', // Thread
+    },
+    action: toPaste,
+  },
+  g: {
+    name: 'Gitmoji', // See https://gitmoji.dev/
+    mapping: {
+      b: '🐛', // fix a Bug
+      d: '📝', // add or update Documentation
+      f: '🚩', // add, update, or remove Feature Flags
+      m: '🔀', // Merge branches
+      n: '✨', // introduce New features
+      r: '♻️', // Refactor code
+      u: '💄', // UI/Style
+      v: '🔖', // release / Version tags
+      x: '🔥', // remove code or files
+    },
+    action: toPaste,
+  },
+  l: {
+    name: 'Link',
+    mapping: links,
+    action: (x) => to$(`open '${x.replace(/'/g, "'\\''")}'`),
+  },
+  r: {
+    name: 'Raycast',
+    mapping: raycastExtensions,
+    action: raycastExt,
+  },
+  s: {
+    name: 'SystemSetting',
+    mapping: {
+      a: 'Appearance',
+      d: 'Displays',
+      k: 'Keyboard',
+      o: 'Dock',
+    },
+    action: toSystemSetting,
+  },
 }
 
 function rule_leaderKey() {
-  return createLeaderLayer({
-    a: {
-      name: 'App',
-      mapping: apps,
-      action: toApp,
+  return createLeaderLayer(leaderConfig)
+}
+
+export const hyperConfig: HyperConfig = {
+  o: {
+    name: 'Open',
+    mapping: mapValues(apps, (app) => toApp(app)),
+  },
+  w: {
+    name: 'Window',
+    mapping: {
+      ';': toKey('h', '›⌘'),
+      y: raycastWin('previous-display'),
+      o: raycastWin('next-display'),
+      k: raycastWin('top-half'),
+      j: raycastWin('bottom-half'),
+      h: raycastWin('left-half'),
+      l: raycastWin('right-half'),
+      f: raycastWin('maximize'),
+      u: toKey('⇥', '›⌃⇧'),
+      i: toKey('⇥', '›⌃'),
+      n: toKey('`', '›⌘'),
+      b: toKey('[', '›⌘'),
+      m: toKey(']', '›⌘'),
+      ',': toKey('-', '›⌘'),
+      '.': toKey('=', '›⌘'),
     },
-    e: {
-      name: 'Emoji',
-      mapping: {
-        c: '📅', // Calendar
-        h: '💯', // Hundred
-        j: '😂', // Joy
-        p: '👍', // Plus_one +1
-        s: '😅', // Sweat_smile
-        t: '🧵', // Thread
-      },
-      action: toPaste,
+  },
+  x: {
+    name: 'System',
+    mapping: {
+      u: toKey('volume_increment'),
+      j: toKey('volume_decrement'),
+      i: toKey('display_brightness_increment'),
+      k: toKey('display_brightness_decrement'),
+      l: toKey('q', '›⌘⌃'),
+      p: toKey('play_or_pause'),
+      ';': toKey('fastforward'),
+      e: raycastExt('thomas/elgato-key-light/toggle'),
+      d: raycastExt('yakitrak/do-not-disturb/toggle'),
+      t: raycastExt('raycast/system/toggle-system-appearance'),
+      c: raycastExt('raycast/system/open-camera'),
+      v: toKey('␣', '‹⌥'),
     },
-    g: {
-      name: 'Gitmoji', // See https://gitmoji.dev/
-      mapping: {
-        b: '🐛', // fix a Bug
-        d: '📝', // add or update Documentation
-        f: '🚩', // add, update, or remove Feature Flags
-        m: '🔀', // Merge branches
-        n: '✨', // introduce New features
-        r: '♻️', // Refactor code
-        u: '💄', // UI/Style
-        v: '🔖', // release / Version tags
-        x: '🔥', // remove code or files
-      },
-      action: toPaste,
+  },
+  s: {
+    name: 'Symbol',
+    mapping: {
+      ...mapValues(symbolKeys, (v) => toSymbol[v]),
+      "'": toDelete["'"],
     },
-    l: {
-      name: 'Link',
-      mapping: links,
-      action: (x) => to$(`open '${x}'`),
+  },
+  d: {
+    name: 'Digit',
+    mapping: {
+      ...Object.fromEntries(
+        digitKeys.map((k, i) => [k, toKey(keypadDigit(i))]),
+      ),
+      ...toDigitExtras,
     },
-    r: {
-      name: 'Raycast',
-      mapping: raycastExtensions,
-      action: raycastExt,
+  },
+  v: {
+    name: 'Move',
+    mapping: {
+      h: toKey('←'),
+      j: toKey('↓'),
+      k: toKey('↑'),
+      l: toKey('→'),
+      u: toKey('page_down'),
+      i: toKey('page_up'),
+      m: toKey('f', '›⌃'),
+      s: toKey('j', '›⌃'),
+      d: toKey('d', '›⌘⇧'),
     },
-    s: {
-      name: 'SystemSetting',
-      mapping: {
-        a: 'Appearance',
-        d: 'Displays',
-        k: 'Keyboard',
-        o: 'Dock',
-      },
-      action: toSystemSetting,
+  },
+  c: {
+    name: 'Music',
+    mapping: {
+      p: toKey('play_or_pause'),
+      n: toKey('fastforward'),
+      b: toKey('rewind'),
     },
-  })
+  },
+  r: {
+    name: 'Raycast',
+    mapping: {
+      ...mapValues(raycastExtensions, ([ext]) => raycastExt(ext)),
+      w: raycastExt('raycast/navigation/switch-windows'),
+    },
+  },
+  '␣': {
+    name: 'Symbol2',
+    mapping: {
+      q: toSymbol['!'],
+      w: toSymbol['@'],
+      e: toSymbol['#'],
+      r: toSymbol['$'],
+      t: toSymbol['%'],
+      y: toSymbol['^'],
+      u: toSymbol['&'],
+      i: toSymbol['*'],
+      o: toSymbol['('],
+      p: toSymbol[')'],
+
+      a: toKey('`'),
+      s: toSymbol['_'],
+      d: toKey('`', '⇧'),
+      f: toSymbol['{'],
+      g: toSymbol['['],
+      h: toSymbol[']'],
+      j: toSymbol['}'],
+      k: toKey('-'),
+      l: toKey('='),
+      ';': toKey('\\', '⇧'),
+      "'": toDelete["'"],
+
+      z: toKey(1),
+      x: toKey(2),
+      c: toKey(3),
+      v: toKey(4),
+      b: toKey(5),
+      n: toKey(6),
+      m: toKey(7),
+      ',': toKey(8),
+      '.': toKey(9),
+      '/': toKey(0),
+    },
+  },
 }
 
 function rule_hyperLayer() {
-  return createHyperLayer({
-    o: {
-      name: 'Open',
-      mapping: mapValues(apps, (app) => toApp(app)),
-    },
-    w: {
-      name: 'Window',
-      mapping: {
-        ';': toKey('h', '›⌘'),
-        y: raycastWin('previous-display'),
-        o: raycastWin('next-display'),
-        k: raycastWin('top-half'),
-        j: raycastWin('bottom-half'),
-        h: raycastWin('left-half'),
-        l: raycastWin('right-half'),
-        f: raycastWin('maximize'),
-        u: toKey('⇥', '›⌃⇧'),
-        i: toKey('⇥', '›⌃'),
-        n: toKey('`', '›⌘'),
-        b: toKey('[', '›⌘'),
-        m: toKey(']', '›⌘'),
-        ',': toKey('-', '›⌘'),
-        '.': toKey('=', '›⌘'),
-      },
-    },
-    x: {
-      name: 'System',
-      mapping: {
-        u: toKey('volume_increment'),
-        j: toKey('volume_decrement'),
-        i: toKey('display_brightness_increment'),
-        k: toKey('display_brightness_decrement'),
-        l: toKey('q', '›⌘⌃'),
-        p: toKey('play_or_pause'),
-        ';': toKey('fastforward'),
-        e: raycastExt('thomas/elgato-key-light/toggle'),
-        d: raycastExt('yakitrak/do-not-disturb/toggle'),
-        t: raycastExt('raycast/system/toggle-system-appearance'),
-        c: raycastExt('raycast/system/open-camera'),
-        v: toKey('␣', '‹⌥'),
-      },
-    },
-    s: {
-      name: 'Symbol',
-      mapping: {
-        ...mapValues(symbolKeys, (v) => toSymbol[v]),
-        "'": toKey('⌫'),
-      },
-    },
-    d: {
-      name: 'Digit',
-      mapping: {
-        ...Object.fromEntries(
-          digitKeys.map((k, i) => [k, toKey(`keypad_${i as 0}`)]),
-        ),
-        ...toDigitExtras,
-      },
-    },
-    v: {
-      name: 'Move',
-      mapping: {
-        h: toKey('←'),
-        j: toKey('↓'),
-        k: toKey('↑'),
-        l: toKey('→'),
-        u: toKey('page_down'),
-        i: toKey('page_up'),
-        m: toKey('f', '›⌃'),
-        s: toKey('j', '›⌃'),
-        d: toKey('d', '›⌘⇧'),
-      },
-    },
-    c: {
-      name: 'Music',
-      mapping: {
-        p: toKey('play_or_pause'),
-        n: toKey('fastforward'),
-        b: toKey('rewind'),
-      },
-    },
-    r: {
-      name: 'Raycast',
-      mapping: {
-        ...mapValues(raycastExtensions, ([ext]) => raycastExt(ext)),
-        w: raycastExt('raycast/navigation/switch-windows'),
-      },
-    },
-    '␣': {
-      name: 'Symbol2',
-      mapping: {
-        q: toKey(1, '⇧'),
-        w: toKey(2, '⇧'),
-        e: toKey(3, '⇧'),
-        r: toKey(4, '⇧'),
-        t: toKey(5, '⇧'),
-        y: toKey(6, '⇧'),
-        u: toKey(7, '⇧'),
-        i: toKey(8, '⇧'),
-        o: toKey(9, '⇧'),
-        p: toKey(0, '⇧'),
-
-        a: toKey('`'),
-        s: toKey('-', '⇧'),
-        d: toKey('`', '⇧'),
-        f: toKey('[', '⇧'),
-        g: toKey('['),
-        h: toKey(']'),
-        j: toKey(']', '⇧'),
-        k: toKey('-'),
-        l: toKey('='),
-        ';': toKey('\\', '⇧'),
-        "'": toKey('⌫'),
-
-        z: toKey(1),
-        x: toKey(2),
-        c: toKey(3),
-        v: toKey(4),
-        b: toKey(5),
-        n: toKey(6),
-        m: toKey(7),
-        ',': toKey(8),
-        '.': toKey(9),
-        '/': toKey(0),
-      },
-    },
-  })
+  return createHyperLayer(hyperConfig)
 }
 
 function layer_vim() {
@@ -445,27 +487,14 @@ function layer_vim() {
       ['a', 's', 'd', ';'],
       ["'", '\\'],
     ],
-    (k) => eventLabel({ ...vimKeys, ...toDelete }[k as 'h']),
+    (k) => eventLabel({ ...vimKeys, ...toDelete }[k as keyof typeof vimKeys]),
   )
   let layer = duoLayer('f', ';').threshold(250).notification(hint)
-  return layer.manipulators([
-    withModifier('??')({
-      h: toKey('←'),
-      j: toKey('↓'),
-      k: toKey('↑'),
-      l: toKey('→'),
-
-      ';': toKey('›⇧'),
-      d: toKey('‹⌘'),
-      s: toKey('‹⌃'),
-      a: toKey('‹⌥'),
-    }),
-
-    { "'": toKey('⌫'), '\\': toKey('⌦') },
-  ])
+  return layer.manipulators([withModifier('??')(vimKeys), toDelete])
 }
 
 function layer_symbol() {
+  // Groups mirror `symbolKeys` + `'` in physical keyboard row order.
   let hint = twoRowHint(
     [
       ['n', 'm', ',', '.'],
@@ -482,11 +511,13 @@ function layer_symbol() {
   return layer.manipulators([
     withMapper(symbolKeys)((k, v) => map(k).to(toSymbol[v])),
 
-    { "'": toKey('⌫') },
+    { "'": toDelete["'"] },
   ])
 }
 
 function layer_digitAndDelete() {
+  // `/` is included in the hint as a pass-through reminder; `1`–`9` (`f1`–`f9`)
+  // are omitted from the compact HUD because they match their physical number keys.
   let hint = twoRowHint(
     [
       ['n', 'm', ',', '.'],
@@ -508,7 +539,7 @@ function layer_digitAndDelete() {
   let layer = duoLayer('d', ';').threshold(250).notification(hint)
   return layer.manipulators([
     // digits keypad_{i}
-    withMapper(digitKeys)((k, i) => map(k).to(`keypad_${i as 0}`)),
+    withMapper(digitKeys)((k, i) => map(k).to(keypadDigit(i))),
 
     toDigitExtras,
 
@@ -518,6 +549,8 @@ function layer_digitAndDelete() {
 }
 
 function layer_snippet() {
+  // Intentionally uses the 50 ms global duo_layer threshold and omits a HUD
+  // notification. App-specific `k`/`l` rules must precede the default fallbacks.
   return duoLayer('z', 'x').manipulators([
     { 2: toPaste('⌫'), 3: toPaste('⌦'), 4: toPaste('⇥'), 5: toPaste('⎋') },
     { 6: toPaste('⌘'), 7: toPaste('⌥'), 8: toPaste('⌃'), 9: toPaste('⇧') },
@@ -543,7 +576,7 @@ function layer_snippet() {
     map('[').toTypeSequence('[␣]␣'),
     map(']').toTypeSequence('-␣[␣]␣'),
 
-    { '\\': toKey('⌦') },
+    { '\\': toDelete['\\'] },
   ])
 }
 
@@ -752,6 +785,12 @@ function keyboard_moonlander() {
   ])
 }
 
-let dryRun = !!process.env.KARABINER_DRY_RUN
-main(dryRun ? '--dry-run' : 'Default')
-if (!dryRun) exportAppRulesToDrawer()
+let isMain =
+  !!process.argv[1] &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+
+if (isMain) {
+  let dryRun = !!process.env.KARABINER_DRY_RUN
+  main(dryRun ? '--dry-run' : 'Default')
+  if (!dryRun) exportAppRulesToDrawer()
+}

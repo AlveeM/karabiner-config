@@ -6,17 +6,29 @@
  */
 import { writeFileSync } from 'node:fs'
 
-import { dryRunComplexModifications } from './dry-run.ts'
+import type {
+  BasicManipulator,
+  Condition,
+  FromEvent,
+  Manipulator,
+  Rule,
+} from 'karabiner.ts'
+
 import { describeEvents, keyName, modifierString } from './describe.ts'
+import { dryRunComplexModifications } from './dry-run.ts'
+import { hyperConfig, leaderConfig } from './karabiner-config.ts'
 
-type Json = any
-
-const rules: Json[] = dryRunComplexModifications().rules
-const rule = (description: string): Json => {
+const rules: Rule[] = dryRunComplexModifications().rules
+const rule = (description: string): Rule => {
   let found = rules.find((r) => r.description === description)
   if (!found) throw new Error(`Rule not found: ${description}`)
   return found
 }
+
+const basicManipulators = (r: Rule): BasicManipulator[] =>
+  r.manipulators.filter(
+    (m: Manipulator): m is BasicManipulator => m.type === 'basic',
+  )
 
 // ---------------------------------------------------------------------------
 // Formatting helpers
@@ -24,22 +36,37 @@ const rule = (description: string): Json => {
 
 const code = (s: string) => '`' + s.replace(/`/g, '` ` `') + '`'
 const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ')
+const escapeBackticks = (s: string) => s.replace(/`/g, '\\`')
 
 /** Describe a `from` (key or chord), including any mandatory modifiers. */
-function describeFrom(from: Json): string {
-  if (from.simultaneous) {
-    return from.simultaneous.map((k: Json) => keyName(k.key_code)).join(' + ')
+function describeFrom(from: FromEvent): string {
+  if ('simultaneous' in from) {
+    return from.simultaneous
+      .map((k) => ('key_code' in k ? keyName(k.key_code) : ''))
+      .join(' + ')
   }
   let mods = from.modifiers?.mandatory ?? []
-  let key = keyName(from.key_code ?? from.pointing_button)
+  let key =
+    'key_code' in from
+      ? keyName(from.key_code)
+      : 'pointing_button' in from
+      ? keyName(from.pointing_button)
+      : ''
   return mods.length ? `${modifierString(mods)} + ${key}` : key
 }
 
-function describeConditions(conditions: Json[] = []): string {
+function describeConditions(conditions: Condition[] = []): string {
   let apps = conditions
-    .filter((c) => c.type === 'frontmost_application_if')
-    .flatMap((c) => c.bundle_identifiers)
-    .map((id: string) => id.replace(/^\^|\$$/g, '').replace(/\\\./g, '.'))
+    .filter(
+      (
+        c,
+      ): c is Extract<
+        Condition,
+        { type: 'frontmost_application_if' | 'frontmost_application_unless' }
+      > => c.type === 'frontmost_application_if',
+    )
+    .flatMap((c) => c.bundle_identifiers ?? [])
+    .map((id) => id.replace(/^\^|\$$/g, '').replace(/\\\./g, '.'))
   return apps.length ? ` (in ${apps.join(', ')})` : ''
 }
 
@@ -53,26 +80,19 @@ function table(headers: string[], rows: string[][]): string {
   return lines.join('\n')
 }
 
-const varCondition = (m: Json, name: string): Json =>
+const varCondition = (m: BasicManipulator, name: string) =>
   (m.conditions ?? []).find(
-    (c: Json) => c.type === 'variable_if' && c.name === name,
+    (c): c is Extract<Condition, { type: 'variable_if' | 'variable_unless' }> =>
+      c.type === 'variable_if' && c.name === name,
   )
 
-const notificationText = (m: Json, id: string): string | undefined =>
-  (m.to ?? []).find((e: Json) => e.set_notification_message?.id === id)
-    ?.set_notification_message.text
-
-/** "a_App e_Emoji" → [['a', 'App'], ['e', 'Emoji']] */
-const parseHint = (hint: string): Array<[string, string]> =>
-  hint.split(' ').map((s) => [s[0], s.slice(2)])
-
 /** Rows for manipulators that map a key to a visible action. */
-function actionRows(manipulators: Json[]): string[][] {
+function actionRows(manipulators: BasicManipulator[]): string[][] {
   return manipulators
-    .filter((m) => m.from.key_code || m.from.simultaneous)
+    .filter((m) => 'key_code' in m.from || 'simultaneous' in m.from)
     .map((m) => [
       code(describeFrom(m.from)),
-      describeEvents(m.to) + describeConditions(m.conditions),
+      escapeBackticks(describeEvents(m.to) + describeConditions(m.conditions)),
     ])
     .filter(([, action]) => action !== '')
 }
@@ -83,14 +103,21 @@ function actionRows(manipulators: Json[]): string[][] {
 
 function sectionDuoModifiers(): string {
   let byModifier = new Map<string, { left?: string; right?: string }>()
-  for (let m of rule('duo-modifiers').manipulators) {
-    let keys = m.from.simultaneous.map((k: Json) => keyName(k.key_code))
-    let side: 'left' | 'right' = m.to[0].key_code.startsWith('right_')
-      ? 'right'
-      : 'left'
-    let modifier = m.to_if_held_down.find(
-      (e: Json) => e.set_notification_message,
-    ).set_notification_message.text
+  for (let m of basicManipulators(rule('duo-modifiers'))) {
+    if (!('simultaneous' in m.from) || !m.to?.length) continue
+    let keys = m.from.simultaneous.map((k) =>
+      'key_code' in k ? keyName(k.key_code) : '',
+    )
+    let firstTo = m.to[0]
+    let side: 'left' | 'right' =
+      'key_code' in firstTo && String(firstTo.key_code).startsWith('right_')
+        ? 'right'
+        : 'left'
+    let heldEvent = (m.to_if_held_down ?? []).find(
+      (e) => 'set_notification_message' in e,
+    )
+    if (!heldEvent || !('set_notification_message' in heldEvent)) continue
+    let modifier = heldEvent.set_notification_message.text
     let entry = byModifier.get(modifier) ?? {}
     // Each chord is emitted in both orders; keep the first (declared) one.
     entry[side] ??= keys.join('')
@@ -109,14 +136,15 @@ ${table(['Modifier', 'Left-hand chord', 'Right-hand chord'], rows)}`
 }
 
 function sectionLeader(): string {
-  let manipulators: Json[] = rule('Leader Key').manipulators
-  let trigger = manipulators.find((m) => m.from.simultaneous)!
-  let top = parseHint(notificationText(trigger, 'leader')!)
+  let manipulators = basicManipulators(rule('Leader Key'))
+  let top = Object.entries(leaderConfig).map(
+    ([key, sub]) => [key, sub.name] as const,
+  )
 
   let blocks = top.map(([key, name]) => {
     let rows = actionRows(
       manipulators.filter(
-        (m) => varCondition(m, 'leader')?.value === key && m.from.key_code,
+        (m) => varCondition(m, 'leader')?.value === key && 'key_code' in m.from,
       ),
     ).filter(([, action]) => action !== '')
     return `### \`${key}\` — ${name}\n\n${table(['Key', 'Action'], rows)}`
@@ -132,9 +160,10 @@ ${blocks.join('\n\n')}`
 }
 
 function sectionHyper(): string {
-  let trigger = rule('Layer - hyper').manipulators[0]
-  let top = parseHint(notificationText(trigger, 'layer-hyper')!)
-  let manipulators: Json[] = rule('Hyper Layer').manipulators
+  let top = Object.entries(hyperConfig).map(
+    ([key, sub]) => [key, sub.name] as const,
+  )
+  let manipulators = basicManipulators(rule('Hyper Layer'))
 
   let blocks = top.map(([key, name]) => {
     let subVar = `hyper_sub_${key}`
@@ -142,8 +171,8 @@ function sectionHyper(): string {
       manipulators.filter(
         (m) =>
           varCondition(m, subVar)?.value === 1 &&
-          m.from.key_code &&
-          !['escape', 'caps_lock'].includes(m.from.key_code),
+          'key_code' in m.from &&
+          !['escape', 'caps_lock'].includes(String(m.from.key_code)),
       ),
     )
     return `### \`${key}\` — ${name}\n\n${table(['Key', 'Action'], rows)}`
@@ -170,7 +199,7 @@ function sectionDuoLayers(): string {
     .filter((r) => r.description.startsWith('DuoLayer'))
     .map((r) => {
       let rows = actionRows(
-        r.manipulators.filter((m: Json) => !m.from.simultaneous),
+        basicManipulators(r).filter((m) => !('simultaneous' in m.from)),
       )
       let title = duoLayerTitles[r.description] ?? r.description
       return `### ${title}\n\n${table(['Key', 'Action'], rows)}`
@@ -184,8 +213,8 @@ ${blocks.join('\n\n')}`
 
 function sectionSystem(): string {
   let rows = actionRows(
-    rule('Layer - system').manipulators.filter(
-      (m: Json) => varCondition(m, 'system')?.value === 1,
+    basicManipulators(rule('Layer - system')).filter(
+      (m) => varCondition(m, 'system')?.value === 1,
     ),
   )
   return `## System layer — hold \`\` \` \`\`
@@ -194,36 +223,41 @@ ${table(['Key', 'Action'], rows)}`
 }
 
 /** Plain from → to table for rules without layer state (tap modifiers become "Tap X"). */
-function plainRows(manipulators: Json[]): string[][] {
+function plainRows(manipulators: BasicManipulator[]): string[][] {
   return manipulators.map((m) => {
     let alone = m.to_if_alone?.length ? describeEvents(m.to_if_alone) : ''
     let from = describeFrom(m.from)
     if (alone) {
       return [
         `Tap ${code(from)}`,
-        m.description ? `${m.description} (${alone})` : alone,
+        escapeBackticks(m.description ? `${m.description} (${alone})` : alone),
       ]
     }
-    return [code(from), describeEvents(m.to)]
+    return [code(from), escapeBackticks(describeEvents(m.to))]
   })
 }
 
 function sectionApps(): string {
   let appRules = rules.filter((r) =>
-    r.manipulators.every((m: Json) =>
-      (m.conditions ?? []).some(
-        (c: Json) => c.type === 'frontmost_application_if',
-      ),
+    basicManipulators(r).every((m) =>
+      (m.conditions ?? []).some((c) => c.type === 'frontmost_application_if'),
     ),
   )
   let blocks = appRules.map((r) => {
-    let ids = r.manipulators[0].conditions
-      .filter((c: Json) => c.type === 'frontmost_application_if')
-      .flatMap((c: Json) => c.bundle_identifiers)
-      .map((id: string) => id.replace(/\\\./g, '.'))
+    let ids = (basicManipulators(r)[0]?.conditions ?? [])
+      .filter(
+        (
+          c,
+        ): c is Extract<
+          Condition,
+          { type: 'frontmost_application_if' | 'frontmost_application_unless' }
+        > => c.type === 'frontmost_application_if',
+      )
+      .flatMap((c) => c.bundle_identifiers ?? [])
+      .map((id) => id.replace(/\\\./g, '.'))
     return `### ${r.description} (\`${ids.join(', ')}\`)\n\n${table(
       ['Input', 'Action'],
-      plainRows(r.manipulators),
+      plainRows(basicManipulators(r)),
     )}`
   })
   return `## Per-app rules\n\n${blocks.join('\n\n')}`
@@ -233,7 +267,10 @@ function sectionGlobal(): string {
   let names = ['Window Management', 'Homerow']
   let blocks = names.map(
     (n) =>
-      `### ${n}\n\n${table(['Input', 'Action'], plainRows(rule(n).manipulators))}`,
+      `### ${n}\n\n${table(
+        ['Input', 'Action'],
+        plainRows(basicManipulators(rule(n))),
+      )}`,
   )
   return `## Global bindings\n\n${blocks.join('\n\n')}`
 }
@@ -241,7 +278,10 @@ function sectionGlobal(): string {
 function sectionHardware(): string {
   let blocks = ['Non-Moonlander Keyboards', 'Moonlander'].map(
     (n) =>
-      `### ${n}\n\n${table(['Input', 'Action'], plainRows(rule(n).manipulators))}`,
+      `### ${n}\n\n${table(
+        ['Input', 'Action'],
+        plainRows(basicManipulators(rule(n))),
+      )}`,
   )
   return `## Hardware\n\n${blocks.join('\n\n')}`
 }

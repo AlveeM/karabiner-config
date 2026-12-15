@@ -34,8 +34,7 @@ export type HyperConfig = {
 /**
  * Leader sublayer entry. Each value is either a string (used as both the action
  * argument and the hint label) or a string[] where [0] is the action argument
- * and [1] is the hint label. The array form is used by the Raycast and Link
- * sublayers; the array length is variable (links.json values may be longer).
+ * and [1] is the hint label (used by the Raycast sublayer).
  */
 type LeaderSublayer = {
   name: string
@@ -124,7 +123,7 @@ export function createHyperLayer<C extends HyperConfig>(sublayers: C) {
 
     // `map` typing rejects a generic string here; the runtime accepts any
     // letter/key so the cast is emit-erased and JSON-equivalent.
-    let activation = map(k as any)
+    let activation = map(k as FromKeyParam)
       .toVar(subVar, 1)
       .toNotificationMessage(subVar, `${sub.name}: ${subHint}`)
       .toAfterKeyUp(toUnsetVar(subVar))
@@ -143,7 +142,7 @@ export function createHyperLayer<C extends HyperConfig>(sublayers: C) {
       ...withCondition(ifVar(subVar, 1))(
         entries.map((letter) =>
           // Same reason as above: `map` typing rejects generic string.
-          map(letter as any).to(sub.mapping[letter]),
+          map(letter as FromKeyParam).to(sub.mapping[letter]),
         ),
       ),
     )

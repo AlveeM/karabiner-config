@@ -1,6 +1,6 @@
 /** Human-readable names for keys and events, shared by the cheatsheet generator and layer hints. */
 
-type Json = any
+import type { ToEvent } from 'karabiner.ts'
 
 const keyNames: Record<string, string> = {
   semicolon: ';',
@@ -84,18 +84,44 @@ const shifted: Record<string, string> = {
   '`': '~',
 }
 
-export function keyName(code: string): string {
-  if (keyNames[code]) return keyNames[code]
-  let keypad = code.match(/^keypad_(.+)$/)
-  if (keypad) return keypad[1] === 'period' ? 'kp .' : `kp ${keypad[1]}`
-  return code
-}
+const modifierKeys = new Set([
+  'command',
+  'option',
+  'control',
+  'shift',
+  'left_command',
+  'right_command',
+  'left_option',
+  'right_option',
+  'left_control',
+  'right_control',
+  'left_shift',
+  'right_shift',
+])
 
-export function modifierString(mods: string[] = []): string {
+const isShiftOnly = (mods: string[] = []): boolean =>
+  mods.length === 1 &&
+  (mods[0] === 'shift' || mods[0] === 'left_shift' || mods[0] === 'right_shift')
+
+function comboModifierName(mods: string[]): 'Hyper' | 'Meh' | undefined {
   let set = new Set(mods.map((m) => m.replace(/^(left|right)_/, '')))
   if (set.size === 4) return 'Hyper'
   if (set.size === 3 && !set.has('command')) return 'Meh'
-  return mods.map((m) => modifierSymbols[m] ?? m).join('')
+  return undefined
+}
+
+export function keyName(code: string | number): string {
+  let key = String(code)
+  if (keyNames[key]) return keyNames[key]
+  let keypad = key.match(/^keypad_(.+)$/)
+  if (keypad) return keypad[1] === 'period' ? 'kp .' : `kp ${keypad[1]}`
+  return key
+}
+
+export function modifierString(mods: string[] = []): string {
+  return (
+    comboModifierName(mods) ?? mods.map((m) => modifierSymbols[m] ?? m).join('')
+  )
 }
 
 function describeShell(cmd: string): string {
@@ -121,36 +147,45 @@ function describeShell(cmd: string): string {
 }
 
 /** Describe one `to` event, or '' for pure state plumbing (variables, notifications). */
-export function describeEvent(e: Json): string {
-  if (e.key_code) {
+export function describeEvent(e: ToEvent): string {
+  if ('key_code' in e) {
+    let key = String(e.key_code)
     let mods = e.modifiers ?? []
-    let shiftedChar =
-      mods.length === 1 && mods[0] === 'shift'
-        ? shifted[keyName(e.key_code)]
-        : undefined
+    // toHyper() / toMeh() emit one modifier as key_code + the rest in modifiers.
+    if (mods.length && modifierKeys.has(key)) {
+      let combo = comboModifierName([key, ...mods])
+      if (combo) return combo
+    }
+    let shiftedChar = isShiftOnly(mods) ? shifted[keyName(key)] : undefined
     if (shiftedChar) return shiftedChar
-    return mods.length
-      ? `${modifierString(mods)}${keyName(e.key_code)}`
-      : keyName(e.key_code)
+    return mods.length ? `${modifierString(mods)}${keyName(key)}` : keyName(key)
   }
-  if (e.shell_command) return describeShell(e.shell_command)
-  if (e.pointing_button) return 'Click'
-  if (e.software_function) {
+  if ('shell_command' in e) return describeShell(e.shell_command)
+  if ('pointing_button' in e) return 'Click'
+  if ('software_function' in e) {
     let fn = e.software_function
-    if (fn.set_mouse_cursor_position) {
+    if ('set_mouse_cursor_position' in fn && fn.set_mouse_cursor_position) {
       let { x, y, screen } = fn.set_mouse_cursor_position
       return `Cursor → ${x}, ${y} (screen ${screen})`
     }
-    if (fn.iokit_power_management_sleep_system) return 'Sleep system'
+    if ('iokit_power_management_sleep_system' in fn) return 'Sleep system'
   }
   return ''
 }
 
-/** Describe a list of `to` events; long runs of plain keys read as typed text. */
-export function describeEvents(events: Json[] = []): string {
+/** Describe a list of `to` events; long runs of typed keys read as a single sequence. */
+export function describeEvents(events: ToEvent[] = []): string {
   let parts = events.map(describeEvent).filter(Boolean)
-  let plain =
-    events.length > 3 && events.every((e) => e.key_code && !e.modifiers?.length)
-  if (plain) return `Type ${events.map((e) => keyName(e.key_code)).join('')}`
+  let isTypedSequence =
+    events.length > 3 &&
+    events.every((e) => {
+      if (!('key_code' in e)) return false
+      let mods = e.modifiers ?? []
+      return (
+        mods.length === 0 ||
+        (isShiftOnly(mods) && Boolean(shifted[keyName(e.key_code)]))
+      )
+    })
+  if (isTypedSequence) return `Type ${parts.join('')}`
   return parts.join(' ')
 }
