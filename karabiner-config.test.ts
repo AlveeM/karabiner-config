@@ -218,6 +218,29 @@ describe('layer-engines', () => {
 })
 
 describe('karabiner-config invariants', () => {
+  it('targets Rex by its installed app name from both app-key layers', () => {
+    let { rules } = buildComplexModifications({ allApps: true })
+    let leader = rules.find((r) => r.description === 'Leader Key')
+    let hyper = rules.find((r) => r.description === 'Hyper Layer')
+    assert.ok(leader)
+    assert.ok(hyper)
+
+    let appLaunch = (r: Rule, variable: string, value: string | number) =>
+      basic(r).find(
+        (m) =>
+          'key_code' in m.from &&
+          m.from.key_code === 't' &&
+          hasVarCondition(m, variable, value),
+      )
+
+    assert.deepEqual(appLaunch(leader, 'leader', 'a')?.to?.[0], {
+      shell_command: 'open -a "Rex".app',
+    })
+    assert.deepEqual(appLaunch(hyper, 'hyper_sub_o', 1)?.to?.[0], {
+      shell_command: 'open -a "Rex".app',
+    })
+  })
+
   it('enabledAppRules filters disabled apps and rejects unknown names', () => {
     let allCount = Object.keys(appRules).length
     assert.equal(

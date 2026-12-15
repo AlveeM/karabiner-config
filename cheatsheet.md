@@ -45,7 +45,7 @@ Namespaces: `a` App · `e` Emoji · `g` Gitmoji · `l` Link · `r` Raycast · `s
 | `m` | Open Spotify |
 | `n` | Open Obsidian |
 | `s` | Open Slack |
-| `t` | Open Rex Beta |
+| `t` | Open Rex |
 | `v` | Open zoom.us |
 | `w` | Open Zen Browser |
 | `;` | Open System Settings |
@@ -120,7 +120,7 @@ Sublayers: `o` Open · `w` Window · `x` System · `s` Symbol · `d` Digit · `v
 | `m` | Open Spotify |
 | `n` | Open Obsidian |
 | `s` | Open Slack |
-| `t` | Open Rex Beta |
+| `t` | Open Rex |
 | `v` | Open zoom.us |
 | `w` | Open Zen Browser |
 | `;` | Open System Settings |
